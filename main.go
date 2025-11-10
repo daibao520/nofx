@@ -36,6 +36,8 @@ type ConfigFile struct {
 	JWTSecret          string                `json:"jwt_secret"`
 	DataKLineTime      string                `json:"data_k_line_time"`
 	Log                *config.LogConfig     `json:"log"` // 日志配置
+	CryptoKey          string                `json:"crypto_key"`
+	DatabaseUrl        string                `json:"database_url"`
 }
 
 // loadConfigFile 读取并解析config.json文件
@@ -172,6 +174,10 @@ func main() {
 		log.Fatalf("❌ 读取config.json失败: %v", err)
 	}
 
+	if configFile.DatabaseUrl != "" {
+		dbPath = configFile.DatabaseUrl
+	}
+
 	log.Printf("📋 初始化配置数据库: %s", dbPath)
 	database, err := config.NewDatabase(dbPath)
 	if err != nil {
@@ -181,7 +187,8 @@ func main() {
 
 	// 初始化加密服务
 	log.Printf("🔐 初始化加密服务...")
-	cryptoService, err := crypto.NewCryptoService("secrets/rsa_key")
+	cryptoKeyStr := configFile.CryptoKey
+	cryptoService, err := crypto.NewCryptoService("secrets/rsa_key", cryptoKeyStr)
 	if err != nil {
 		log.Fatalf("❌ 初始化加密服务失败: %v", err)
 	}

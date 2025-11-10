@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	_ "github.com/go-sql-driver/mysql"
 )
 
 // DatabaseInterface 定义了数据库实现需要提供的方法集合
@@ -59,29 +59,33 @@ type Database struct {
 }
 
 // NewDatabase 创建配置数据库
-func NewDatabase(dbPath string) (*Database, error) {
-	db, err := sql.Open("sqlite", dbPath)
+func NewDatabase(dataPath string) (*Database, error) {
+	db, err := sql.Open("mysql", dataPath)
 	if err != nil {
 		return nil, fmt.Errorf("打开数据库失败: %w", err)
 	}
 
-	// 🔒 启用 WAL 模式,提高并发性能和崩溃恢复能力
-	// WAL (Write-Ahead Logging) 模式的优势:
-	// 1. 更好的并发性能:读操作不会被写操作阻塞
-	// 2. 崩溃安全:即使在断电或强制终止时也能保证数据完整性
-	// 3. 更快的写入:不需要每次都写入主数据库文件
-	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("启用WAL模式失败: %w", err)
-	}
+	db.SetConnMaxLifetime(time.Minute * 3)
+	db.SetMaxOpenConns(10)
+	db.SetMaxIdleConns(10)
 
-	// 🔒 设置 synchronous=FULL 确保数据持久性
-	// FULL (2) 模式: 确保数据在关键时刻完全写入磁盘
-	// 配合 WAL 模式,在保证数据安全的同时获得良好性能
-	if _, err := db.Exec("PRAGMA synchronous=FULL"); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("设置synchronous失败: %w", err)
-	}
+	// // 🔒 启用 WAL 模式,提高并发性能和崩溃恢复能力
+	// // WAL (Write-Ahead Logging) 模式的优势:
+	// // 1. 更好的并发性能:读操作不会被写操作阻塞
+	// // 2. 崩溃安全:即使在断电或强制终止时也能保证数据完整性
+	// // 3. 更快的写入:不需要每次都写入主数据库文件
+	// if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
+	// 	db.Close()
+	// 	return nil, fmt.Errorf("启用WAL模式失败: %w", err)
+	// }
+
+	// // 🔒 设置 synchronous=FULL 确保数据持久性
+	// // FULL (2) 模式: 确保数据在关键时刻完全写入磁盘
+	// // 配合 WAL 模式,在保证数据安全的同时获得良好性能
+	// if _, err := db.Exec("PRAGMA synchronous=FULL"); err != nil {
+	// 	db.Close()
+	// 	return nil, fmt.Errorf("设置synchronous失败: %w", err)
+	// }
 
 	database := &Database{db: db}
 	if err := database.createTables(); err != nil {
@@ -99,14 +103,25 @@ func NewDatabase(dbPath string) (*Database, error) {
 // createTables 创建数据库表
 func (d *Database) createTables() error {
 	queries := []string{
+		// 用户表
+		`CREATE TABLE IF NOT EXISTS users (
+			id VARCHAR(255) PRIMARY KEY,
+			email VARCHAR(255) UNIQUE NOT NULL,
+			password_hash VARCHAR(255) NOT NULL,
+			otp_secret VARCHAR(512),
+			otp_verified BOOLEAN DEFAULT 0,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		)`,
+
 		// AI模型配置表
 		`CREATE TABLE IF NOT EXISTS ai_models (
-			id TEXT PRIMARY KEY,
-			user_id TEXT NOT NULL DEFAULT 'default',
-			name TEXT NOT NULL,
-			provider TEXT NOT NULL,
+			id VARCHAR(255) PRIMARY KEY,
+			user_id VARCHAR(255) NOT NULL DEFAULT 'default',
+			name VARCHAR(255) NOT NULL,
+			provider VARCHAR(255) NOT NULL,
 			enabled BOOLEAN DEFAULT 0,
-			api_key TEXT DEFAULT '',
+			api_key VARCHAR(512) DEFAULT '',
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -114,31 +129,32 @@ func (d *Database) createTables() error {
 
 		// 交易所配置表
 		`CREATE TABLE IF NOT EXISTS exchanges (
-			id TEXT PRIMARY KEY,
-			user_id TEXT NOT NULL DEFAULT 'default',
-			name TEXT NOT NULL,
-			type TEXT NOT NULL, -- 'cex' or 'dex'
+			id VARCHAR(255) NOT NULL,
+			user_id VARCHAR(255) NOT NULL DEFAULT 'default',
+			name VARCHAR(255) NOT NULL,
+			type VARCHAR(255) NOT NULL, -- 'cex' or 'dex'
 			enabled BOOLEAN DEFAULT 0,
-			api_key TEXT DEFAULT '',
-			secret_key TEXT DEFAULT '',
+			api_key VARCHAR(512) DEFAULT '',
+			secret_key VARCHAR(512) DEFAULT '',
 			testnet BOOLEAN DEFAULT 0,
 			-- Hyperliquid 特定字段
-			hyperliquid_wallet_addr TEXT DEFAULT '',
+			hyperliquid_wallet_addr VARCHAR(512) DEFAULT '',
 			-- Aster 特定字段
-			aster_user TEXT DEFAULT '',
-			aster_signer TEXT DEFAULT '',
-			aster_private_key TEXT DEFAULT '',
+			aster_user VARCHAR(255) DEFAULT '',
+			aster_signer VARCHAR(255) DEFAULT '',
+			aster_private_key VARCHAR(512) DEFAULT '',
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			PRIMARY KEY (id, user_id),
 			FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 		)`,
 
 		// 用户信号源配置表
 		`CREATE TABLE IF NOT EXISTS user_signal_sources (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			user_id TEXT NOT NULL,
-			coin_pool_url TEXT DEFAULT '',
-			oi_top_url TEXT DEFAULT '',
+			id INTEGER PRIMARY KEY AUTO_INCREMENT,
+			user_id VARCHAR(255) NOT NULL,
+			coin_pool_url VARCHAR(512) DEFAULT '',
+			oi_top_url VARCHAR(512) DEFAULT '',
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
@@ -147,88 +163,83 @@ func (d *Database) createTables() error {
 
 		// 交易员配置表
 		`CREATE TABLE IF NOT EXISTS traders (
-			id TEXT PRIMARY KEY,
-			user_id TEXT NOT NULL DEFAULT 'default',
-			name TEXT NOT NULL,
-			ai_model_id TEXT NOT NULL,
-			exchange_id TEXT NOT NULL,
+			id VARCHAR(255) PRIMARY KEY,
+			user_id VARCHAR(255) NOT NULL DEFAULT 'default',
+			name VARCHAR(255) NOT NULL,
+			ai_model_id VARCHAR(255) NOT NULL,
+			exchange_id VARCHAR(255) NOT NULL,
 			initial_balance REAL NOT NULL,
 			scan_interval_minutes INTEGER DEFAULT 3,
 			is_running BOOLEAN DEFAULT 0,
 			btc_eth_leverage INTEGER DEFAULT 5,
 			altcoin_leverage INTEGER DEFAULT 5,
-			trading_symbols TEXT DEFAULT '',
+			trading_symbols VARCHAR(255) DEFAULT '',
 			use_coin_pool BOOLEAN DEFAULT 0,
 			use_oi_top BOOLEAN DEFAULT 0,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
 			FOREIGN KEY (ai_model_id) REFERENCES ai_models(id),
-			FOREIGN KEY (exchange_id) REFERENCES exchanges(id)
-		)`,
-
-		// 用户表
-		`CREATE TABLE IF NOT EXISTS users (
-			id TEXT PRIMARY KEY,
-			email TEXT UNIQUE NOT NULL,
-			password_hash TEXT NOT NULL,
-			otp_secret TEXT,
-			otp_verified BOOLEAN DEFAULT 0,
-			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+			FOREIGN KEY (exchange_id, user_id) REFERENCES exchanges(id, user_id)
 		)`,
 
 		// 系统配置表
 		`CREATE TABLE IF NOT EXISTS system_config (
-			key TEXT PRIMARY KEY,
-			value TEXT NOT NULL,
+			config_key VARCHAR(255) PRIMARY KEY,
+			config_value VARCHAR(255) NOT NULL,
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		)`,
 
 		// 内测码表
 		`CREATE TABLE IF NOT EXISTS beta_codes (
-			code TEXT PRIMARY KEY,
+			code VARCHAR(255) PRIMARY KEY,
 			used BOOLEAN DEFAULT 0,
-			used_by TEXT DEFAULT '',
+			used_by VARCHAR(255) DEFAULT '',
 			used_at DATETIME DEFAULT NULL,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		)`,
 
 		// 触发器：自动更新 updated_at
 		`CREATE TRIGGER IF NOT EXISTS update_users_updated_at
-			AFTER UPDATE ON users
+			BEFORE UPDATE ON users
+			FOR EACH ROW
 			BEGIN
-				UPDATE users SET updated_at = CURRENT_TIMESTAMP WHERE id = NEW.id;
+				SET NEW.updated_at = CURRENT_TIMESTAMP;
 			END`,
 
 		`CREATE TRIGGER IF NOT EXISTS update_ai_models_updated_at
-			AFTER UPDATE ON ai_models
+			BEFORE UPDATE ON ai_models
+			FOR EACH ROW
 			BEGIN
-				UPDATE ai_models SET updated_at = CURRENT_TIMESTAMP WHERE id = NEW.id;
+				SET NEW.updated_at = CURRENT_TIMESTAMP;
 			END`,
 
 		`CREATE TRIGGER IF NOT EXISTS update_exchanges_updated_at
-			AFTER UPDATE ON exchanges
+			BEFORE UPDATE ON exchanges
+			FOR EACH ROW
 			BEGIN
-				UPDATE exchanges SET updated_at = CURRENT_TIMESTAMP WHERE id = NEW.id;
+				SET NEW.updated_at = CURRENT_TIMESTAMP;
 			END`,
 
 		`CREATE TRIGGER IF NOT EXISTS update_traders_updated_at
-			AFTER UPDATE ON traders
+			BEFORE UPDATE ON traders
+			FOR EACH ROW
 			BEGIN
-				UPDATE traders SET updated_at = CURRENT_TIMESTAMP WHERE id = NEW.id;
+				SET NEW.updated_at = CURRENT_TIMESTAMP;
 			END`,
 
 		`CREATE TRIGGER IF NOT EXISTS update_user_signal_sources_updated_at
-			AFTER UPDATE ON user_signal_sources
+			BEFORE UPDATE ON user_signal_sources
+			FOR EACH ROW
 			BEGIN
-				UPDATE user_signal_sources SET updated_at = CURRENT_TIMESTAMP WHERE id = NEW.id;
+				SET NEW.updated_at = CURRENT_TIMESTAMP;
 			END`,
 
 		`CREATE TRIGGER IF NOT EXISTS update_system_config_updated_at
-			AFTER UPDATE ON system_config
+			BEFORE UPDATE ON system_config
+			FOR EACH ROW
 			BEGIN
-				UPDATE system_config SET updated_at = CURRENT_TIMESTAMP WHERE key = NEW.key;
+				SET NEW.updated_at = CURRENT_TIMESTAMP;
 			END`,
 	}
 
@@ -240,23 +251,23 @@ func (d *Database) createTables() error {
 
 	// 为现有数据库添加新字段（向后兼容）
 	alterQueries := []string{
-		`ALTER TABLE exchanges ADD COLUMN hyperliquid_wallet_addr TEXT DEFAULT ''`,
-		`ALTER TABLE exchanges ADD COLUMN aster_user TEXT DEFAULT ''`,
-		`ALTER TABLE exchanges ADD COLUMN aster_signer TEXT DEFAULT ''`,
-		`ALTER TABLE exchanges ADD COLUMN aster_private_key TEXT DEFAULT ''`,
-		`ALTER TABLE traders ADD COLUMN custom_prompt TEXT DEFAULT ''`,
+		`ALTER TABLE exchanges ADD COLUMN hyperliquid_wallet_addr VARCHAR(512) DEFAULT ''`,
+		`ALTER TABLE exchanges ADD COLUMN aster_user VARCHAR(255) DEFAULT ''`,
+		`ALTER TABLE exchanges ADD COLUMN aster_signer VARCHAR(255) DEFAULT ''`,
+		`ALTER TABLE exchanges ADD COLUMN aster_private_key VARCHAR(512) DEFAULT ''`,
+		`ALTER TABLE traders ADD COLUMN custom_prompt TEXT`,
 		`ALTER TABLE traders ADD COLUMN override_base_prompt BOOLEAN DEFAULT 0`,
-		`ALTER TABLE traders ADD COLUMN is_cross_margin BOOLEAN DEFAULT 1`,             // 默认为全仓模式
-		`ALTER TABLE traders ADD COLUMN use_default_coins BOOLEAN DEFAULT 1`,           // 默认使用默认币种
-		`ALTER TABLE traders ADD COLUMN custom_coins TEXT DEFAULT ''`,                  // 自定义币种列表（JSON格式）
-		`ALTER TABLE traders ADD COLUMN btc_eth_leverage INTEGER DEFAULT 5`,            // BTC/ETH杠杆倍数
-		`ALTER TABLE traders ADD COLUMN altcoin_leverage INTEGER DEFAULT 5`,            // 山寨币杠杆倍数
-		`ALTER TABLE traders ADD COLUMN trading_symbols TEXT DEFAULT ''`,               // 交易币种，逗号分隔
-		`ALTER TABLE traders ADD COLUMN use_coin_pool BOOLEAN DEFAULT 0`,               // 是否使用COIN POOL信号源
-		`ALTER TABLE traders ADD COLUMN use_oi_top BOOLEAN DEFAULT 0`,                  // 是否使用OI TOP信号源
-		`ALTER TABLE traders ADD COLUMN system_prompt_template TEXT DEFAULT 'default'`, // 系统提示词模板名称
-		`ALTER TABLE ai_models ADD COLUMN custom_api_url TEXT DEFAULT ''`,              // 自定义API地址
-		`ALTER TABLE ai_models ADD COLUMN custom_model_name TEXT DEFAULT ''`,           // 自定义模型名称
+		`ALTER TABLE traders ADD COLUMN is_cross_margin BOOLEAN DEFAULT 1`,           // 默认为全仓模式
+		`ALTER TABLE traders ADD COLUMN use_default_coins BOOLEAN DEFAULT 1`,         // 默认使用默认币种
+		`ALTER TABLE traders ADD COLUMN custom_coins VARCHAR(255) DEFAULT ''`,        // 自定义币种列表（JSON格式）
+		`ALTER TABLE traders ADD COLUMN btc_eth_leverage INTEGER DEFAULT 5`,          // BTC/ETH杠杆倍数
+		`ALTER TABLE traders ADD COLUMN altcoin_leverage INTEGER DEFAULT 5`,          // 山寨币杠杆倍数
+		`ALTER TABLE traders ADD COLUMN trading_symbols VARCHAR(255) DEFAULT ''`,     // 交易币种，逗号分隔
+		`ALTER TABLE traders ADD COLUMN use_coin_pool BOOLEAN DEFAULT 0`,             // 是否使用COIN POOL信号源
+		`ALTER TABLE traders ADD COLUMN use_oi_top BOOLEAN DEFAULT 0`,                // 是否使用OI TOP信号源
+		`ALTER TABLE traders ADD COLUMN system_prompt_template TEXT`,                 // 系统提示词模板名称
+		`ALTER TABLE ai_models ADD COLUMN custom_api_url VARCHAR(512) DEFAULT ''`,    // 自定义API地址
+		`ALTER TABLE ai_models ADD COLUMN custom_model_name VARCHAR(255) DEFAULT ''`, // 自定义模型名称
 	}
 
 	for _, query := range alterQueries {
@@ -265,16 +276,26 @@ func (d *Database) createTables() error {
 	}
 
 	// 检查是否需要迁移exchanges表的主键结构
-	err := d.migrateExchangesTable()
-	if err != nil {
-		log.Printf("⚠️ 迁移exchanges表失败: %v", err)
-	}
+	// err := d.migrateExchangesTable()
+	// if err != nil {
+	// 	log.Printf("⚠️ 迁移exchanges表失败: %v", err)
+	// }
 
 	return nil
 }
 
 // initDefaultData 初始化默认数据
 func (d *Database) initDefaultData() error {
+	// 插入默认用户，如果已存在则忽略
+	_, err := d.db.Exec(`
+		INSERT IGNORE INTO users (id, email, password_hash)
+		VALUES (?, ?, ?)
+	`, "default", "", "")
+
+	if err != nil {
+		return fmt.Errorf("插入默认用户失败: %w", err)
+	}
+
 	// 初始化AI模型（使用default用户）
 	aiModels := []struct {
 		id, name, provider string
@@ -285,7 +306,7 @@ func (d *Database) initDefaultData() error {
 
 	for _, model := range aiModels {
 		_, err := d.db.Exec(`
-			INSERT OR IGNORE INTO ai_models (id, user_id, name, provider, enabled) 
+			INSERT IGNORE INTO ai_models (id, user_id, name, provider, enabled)
 			VALUES (?, 'default', ?, ?, 0)
 		`, model.id, model.name, model.provider)
 		if err != nil {
@@ -304,7 +325,7 @@ func (d *Database) initDefaultData() error {
 
 	for _, exchange := range exchanges {
 		_, err := d.db.Exec(`
-			INSERT OR IGNORE INTO exchanges (id, user_id, name, type, enabled) 
+			INSERT IGNORE INTO exchanges (id, user_id, name, type, enabled)
 			VALUES (?, 'default', ?, ?, 0)
 		`, exchange.id, exchange.name, exchange.typ)
 		if err != nil {
@@ -328,7 +349,7 @@ func (d *Database) initDefaultData() error {
 
 	for key, value := range systemConfigs {
 		_, err := d.db.Exec(`
-			INSERT OR IGNORE INTO system_config (key, value) 
+			INSERT IGNORE INTO system_config (config_key, config_value)
 			VALUES (?, ?)
 		`, key, value)
 		if err != nil {
@@ -344,8 +365,8 @@ func (d *Database) migrateExchangesTable() error {
 	// 检查是否已经迁移过
 	var count int
 	err := d.db.QueryRow(`
-		SELECT COUNT(*) FROM sqlite_master 
-		WHERE type='table' AND name='exchanges_new'
+		SELECT COUNT(*) FROM information_schema.tables
+		WHERE table_schema = DATABASE() AND table_name='exchanges_new';
 	`).Scan(&count)
 	if err != nil {
 		return err
@@ -361,18 +382,18 @@ func (d *Database) migrateExchangesTable() error {
 	// 创建新的exchanges表，使用复合主键
 	_, err = d.db.Exec(`
 		CREATE TABLE exchanges_new (
-			id TEXT NOT NULL,
-			user_id TEXT NOT NULL DEFAULT 'default',
-			name TEXT NOT NULL,
-			type TEXT NOT NULL,
+			id VARCHAR(255) NOT NULL,
+			user_id VARCHAR(255) NOT NULL DEFAULT 'default',
+			name VARCHAR(255) NOT NULL,
+			type VARCHAR(255) NOT NULL,
 			enabled BOOLEAN DEFAULT 0,
-			api_key TEXT DEFAULT '',
-			secret_key TEXT DEFAULT '',
+			api_key VARCHAR(512) DEFAULT '',
+			secret_key VARCHAR(512) DEFAULT '',
 			testnet BOOLEAN DEFAULT 0,
-			hyperliquid_wallet_addr TEXT DEFAULT '',
-			aster_user TEXT DEFAULT '',
-			aster_signer TEXT DEFAULT '',
-			aster_private_key TEXT DEFAULT '',
+			hyperliquid_wallet_addr VARCHAR(512) DEFAULT '',
+			aster_user VARCHAR(255) DEFAULT '',
+			aster_signer VARCHAR(255) DEFAULT '',
+			aster_private_key VARCHAR(512) DEFAULT '',
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			PRIMARY KEY (id, user_id),
@@ -385,7 +406,7 @@ func (d *Database) migrateExchangesTable() error {
 
 	// 复制数据到新表
 	_, err = d.db.Exec(`
-		INSERT INTO exchanges_new 
+		INSERT INTO exchanges_new
 		SELECT * FROM exchanges
 	`)
 	if err != nil {
@@ -409,7 +430,7 @@ func (d *Database) migrateExchangesTable() error {
 		CREATE TRIGGER IF NOT EXISTS update_exchanges_updated_at
 			AFTER UPDATE ON exchanges
 			BEGIN
-				UPDATE exchanges SET updated_at = CURRENT_TIMESTAMP 
+				UPDATE exchanges SET updated_at = CURRENT_TIMESTAMP
 				WHERE id = NEW.id AND user_id = NEW.user_id;
 			END
 	`)
@@ -548,32 +569,38 @@ func (d *Database) EnsureAdminUser() error {
 // GetUserByEmail 通过邮箱获取用户
 func (d *Database) GetUserByEmail(email string) (*User, error) {
 	var user User
+	var createdAt, updatedAt string
 	err := d.db.QueryRow(`
 		SELECT id, email, password_hash, otp_secret, otp_verified, created_at, updated_at
 		FROM users WHERE email = ?
 	`, email).Scan(
 		&user.ID, &user.Email, &user.PasswordHash, &user.OTPSecret,
-		&user.OTPVerified, &user.CreatedAt, &user.UpdatedAt,
+		&user.OTPVerified, &createdAt, &updatedAt,
 	)
 	if err != nil {
 		return nil, err
 	}
+	user.CreatedAt, _ = time.Parse("2006-01-02 15:04:05", createdAt)
+	user.UpdatedAt, _ = time.Parse("2006-01-02 15:04:05", updatedAt)
 	return &user, nil
 }
 
 // GetUserByID 通过ID获取用户
 func (d *Database) GetUserByID(userID string) (*User, error) {
 	var user User
+	var createdAt, updatedAt string
 	err := d.db.QueryRow(`
 		SELECT id, email, password_hash, otp_secret, otp_verified, created_at, updated_at
 		FROM users WHERE id = ?
 	`, userID).Scan(
 		&user.ID, &user.Email, &user.PasswordHash, &user.OTPSecret,
-		&user.OTPVerified, &user.CreatedAt, &user.UpdatedAt,
+		&user.OTPVerified, &createdAt, &updatedAt,
 	)
 	if err != nil {
 		return nil, err
 	}
+	user.CreatedAt, _ = time.Parse("2006-01-02 15:04:05", createdAt)
+	user.UpdatedAt, _ = time.Parse("2006-01-02 15:04:05", updatedAt)
 	return &user, nil
 }
 
@@ -628,16 +655,20 @@ func (d *Database) GetAIModels(userID string) ([]*AIModelConfig, error) {
 
 	// 初始化为空切片而不是nil，确保JSON序列化为[]而不是null
 	models := make([]*AIModelConfig, 0)
+	var createdAt, updatedAt string
 	for rows.Next() {
 		var model AIModelConfig
 		err := rows.Scan(
 			&model.ID, &model.UserID, &model.Name, &model.Provider,
 			&model.Enabled, &model.APIKey, &model.CustomAPIURL, &model.CustomModelName,
-			&model.CreatedAt, &model.UpdatedAt,
+			&createdAt, &updatedAt,
 		)
 		if err != nil {
 			return nil, err
 		}
+
+		model.CreatedAt, _ = time.Parse("2006-01-02 15:04:05", createdAt)
+		model.UpdatedAt, _ = time.Parse("2006-01-02 15:04:05", updatedAt)
 		// 解密API Key
 		model.APIKey = d.decryptSensitiveData(model.APIKey)
 		models = append(models, &model)
@@ -658,7 +689,7 @@ func (d *Database) UpdateAIModel(userID, id string, enabled bool, apiKey, custom
 		// 找到了现有配置（精确匹配 ID），更新它
 		encryptedAPIKey := d.encryptSensitiveData(apiKey)
 		_, err = d.db.Exec(`
-			UPDATE ai_models SET enabled = ?, api_key = ?, custom_api_url = ?, custom_model_name = ?, updated_at = datetime('now')
+			UPDATE ai_models SET enabled = ?, api_key = ?, custom_api_url = ?, custom_model_name = ?, updated_at = NOW()
 			WHERE id = ? AND user_id = ?
 		`, enabled, encryptedAPIKey, customAPIURL, customModelName, existingID, userID)
 		return err
@@ -675,7 +706,7 @@ func (d *Database) UpdateAIModel(userID, id string, enabled bool, apiKey, custom
 		log.Printf("⚠️  使用旧版 provider 匹配更新模型: %s -> %s", provider, existingID)
 		encryptedAPIKey := d.encryptSensitiveData(apiKey)
 		_, err = d.db.Exec(`
-			UPDATE ai_models SET enabled = ?, api_key = ?, custom_api_url = ?, custom_model_name = ?, updated_at = datetime('now')
+			UPDATE ai_models SET enabled = ?, api_key = ?, custom_api_url = ?, custom_model_name = ?, updated_at = NOW()
 			WHERE id = ? AND user_id = ?
 		`, enabled, encryptedAPIKey, customAPIURL, customModelName, existingID, userID)
 		return err
@@ -724,7 +755,7 @@ func (d *Database) UpdateAIModel(userID, id string, enabled bool, apiKey, custom
 	encryptedAPIKey := d.encryptSensitiveData(apiKey)
 	_, err = d.db.Exec(`
 		INSERT INTO ai_models (id, user_id, name, provider, enabled, api_key, custom_api_url, custom_model_name, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
 	`, newModelID, userID, name, provider, enabled, encryptedAPIKey, customAPIURL, customModelName)
 
 	return err
@@ -733,12 +764,12 @@ func (d *Database) UpdateAIModel(userID, id string, enabled bool, apiKey, custom
 // GetExchanges 获取用户的交易所配置
 func (d *Database) GetExchanges(userID string) ([]*ExchangeConfig, error) {
 	rows, err := d.db.Query(`
-		SELECT id, user_id, name, type, enabled, api_key, secret_key, testnet, 
+		SELECT id, user_id, name, type, enabled, api_key, secret_key, testnet,
 		       COALESCE(hyperliquid_wallet_addr, '') as hyperliquid_wallet_addr,
 		       COALESCE(aster_user, '') as aster_user,
 		       COALESCE(aster_signer, '') as aster_signer,
 		       COALESCE(aster_private_key, '') as aster_private_key,
-		       created_at, updated_at 
+		       created_at, updated_at
 		FROM exchanges WHERE user_id = ? ORDER BY id
 	`, userID)
 	if err != nil {
@@ -748,6 +779,7 @@ func (d *Database) GetExchanges(userID string) ([]*ExchangeConfig, error) {
 
 	// 初始化为空切片而不是nil，确保JSON序列化为[]而不是null
 	exchanges := make([]*ExchangeConfig, 0)
+	var createdAt, updatedAt string
 	for rows.Next() {
 		var exchange ExchangeConfig
 		err := rows.Scan(
@@ -755,11 +787,14 @@ func (d *Database) GetExchanges(userID string) ([]*ExchangeConfig, error) {
 			&exchange.Enabled, &exchange.APIKey, &exchange.SecretKey, &exchange.Testnet,
 			&exchange.HyperliquidWalletAddr, &exchange.AsterUser,
 			&exchange.AsterSigner, &exchange.AsterPrivateKey,
-			&exchange.CreatedAt, &exchange.UpdatedAt,
+			&createdAt, &updatedAt,
 		)
 		if err != nil {
 			return nil, err
 		}
+
+		exchange.CreatedAt, _ = time.Parse("2006-01-02 15:04:05", createdAt)
+		exchange.UpdatedAt, _ = time.Parse("2006-01-02 15:04:05", updatedAt)
 
 		// 解密敏感字段
 		exchange.APIKey = d.decryptSensitiveData(exchange.APIKey)
@@ -785,7 +820,7 @@ func (d *Database) UpdateExchange(userID, id string, enabled bool, apiKey, secre
 		"hyperliquid_wallet_addr = ?",
 		"aster_user = ?",
 		"aster_signer = ?",
-		"updated_at = datetime('now')",
+		"updated_at = NOW()",
 	}
 	args := []interface{}{enabled, testnet, hyperliquidWalletAddr, asterUser, asterSigner}
 
@@ -859,7 +894,7 @@ func (d *Database) UpdateExchange(userID, id string, enabled bool, apiKey, secre
 		_, err = d.db.Exec(`
 			INSERT INTO exchanges (id, user_id, name, type, enabled, api_key, secret_key, testnet,
 			                       hyperliquid_wallet_addr, aster_user, aster_signer, aster_private_key, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
 		`, id, userID, name, typ, enabled, apiKey, secretKey, testnet, hyperliquidWalletAddr, asterUser, asterSigner, asterPrivateKey)
 
 		if err != nil {
@@ -877,7 +912,7 @@ func (d *Database) UpdateExchange(userID, id string, enabled bool, apiKey, secre
 // CreateAIModel 创建AI模型配置
 func (d *Database) CreateAIModel(userID, id, name, provider string, enabled bool, apiKey, customAPIURL string) error {
 	_, err := d.db.Exec(`
-		INSERT OR IGNORE INTO ai_models (id, user_id, name, provider, enabled, api_key, custom_api_url) 
+		INSERT IGNORE INTO ai_models (id, user_id, name, provider, enabled, api_key, custom_api_url)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
 	`, id, userID, name, provider, enabled, apiKey, customAPIURL)
 	return err
@@ -891,7 +926,7 @@ func (d *Database) CreateExchange(userID, id, name, typ string, enabled bool, ap
 	encryptedAsterPrivateKey := d.encryptSensitiveData(asterPrivateKey)
 
 	_, err := d.db.Exec(`
-		INSERT OR IGNORE INTO exchanges (id, user_id, name, type, enabled, api_key, secret_key, testnet, hyperliquid_wallet_addr, aster_user, aster_signer, aster_private_key) 
+		INSERT IGNORE INTO exchanges (id, user_id, name, type, enabled, api_key, secret_key, testnet, hyperliquid_wallet_addr, aster_user, aster_signer, aster_private_key)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, id, userID, name, typ, enabled, encryptedAPIKey, encryptedSecretKey, testnet, hyperliquidWalletAddr, asterUser, asterSigner, encryptedAsterPrivateKey)
 	return err
@@ -924,6 +959,7 @@ func (d *Database) GetTraders(userID string) ([]*TraderRecord, error) {
 	defer rows.Close()
 
 	var traders []*TraderRecord
+	var createdAt, updatedAt string
 	for rows.Next() {
 		var trader TraderRecord
 		err := rows.Scan(
@@ -933,11 +969,13 @@ func (d *Database) GetTraders(userID string) ([]*TraderRecord, error) {
 			&trader.UseCoinPool, &trader.UseOITop,
 			&trader.CustomPrompt, &trader.OverrideBasePrompt, &trader.SystemPromptTemplate,
 			&trader.IsCrossMargin,
-			&trader.CreatedAt, &trader.UpdatedAt,
+			&createdAt, &updatedAt,
 		)
 		if err != nil {
 			return nil, err
 		}
+		trader.CreatedAt, _ = time.Parse("2006-01-02 15:04:05", createdAt)
+		trader.UpdatedAt, _ = time.Parse("2006-01-02 15:04:05", updatedAt)
 		traders = append(traders, &trader)
 	}
 
@@ -990,6 +1028,7 @@ func (d *Database) GetTraderConfig(userID, traderID string) (*TraderRecord, *AIM
 	var aiModel AIModelConfig
 	var exchange ExchangeConfig
 
+	var traderCreatedAt, traderUpdatedAt, aiModelCreatedAt, aiModelUpdatedAt, exchangeCreatedAt, exchangeUpdatedAt string
 	err := d.db.QueryRow(`
 		SELECT
 			t.id, t.user_id, t.name, t.ai_model_id, t.exchange_id, t.initial_balance, t.scan_interval_minutes, t.is_running,
@@ -1024,19 +1063,25 @@ func (d *Database) GetTraderConfig(userID, traderID string) (*TraderRecord, *AIM
 		&trader.UseCoinPool, &trader.UseOITop,
 		&trader.CustomPrompt, &trader.OverrideBasePrompt, &trader.SystemPromptTemplate,
 		&trader.IsCrossMargin,
-		&trader.CreatedAt, &trader.UpdatedAt,
+		&traderCreatedAt, &traderUpdatedAt,
 		&aiModel.ID, &aiModel.UserID, &aiModel.Name, &aiModel.Provider, &aiModel.Enabled, &aiModel.APIKey,
 		&aiModel.CustomAPIURL, &aiModel.CustomModelName,
-		&aiModel.CreatedAt, &aiModel.UpdatedAt,
+		&aiModelCreatedAt, &aiModelUpdatedAt,
 		&exchange.ID, &exchange.UserID, &exchange.Name, &exchange.Type, &exchange.Enabled,
 		&exchange.APIKey, &exchange.SecretKey, &exchange.Testnet,
 		&exchange.HyperliquidWalletAddr, &exchange.AsterUser, &exchange.AsterSigner, &exchange.AsterPrivateKey,
-		&exchange.CreatedAt, &exchange.UpdatedAt,
+		&exchangeCreatedAt, &exchangeUpdatedAt,
 	)
 
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	trader.CreatedAt, _ = time.Parse("2006-01-02 15:04:05", traderCreatedAt)
+	trader.UpdatedAt, _ = time.Parse("2006-01-02 15:04:05", traderUpdatedAt)
+	aiModel.CreatedAt, _ = time.Parse("2006-01-02 15:04:05", aiModelCreatedAt)
+	aiModel.UpdatedAt, _ = time.Parse("2006-01-02 15:04:05", aiModelUpdatedAt)
+	exchange.CreatedAt, _ = time.Parse("2006-01-02 15:04:05", exchangeCreatedAt)
+	exchange.UpdatedAt, _ = time.Parse("2006-01-02 15:04:05", exchangeUpdatedAt)
 
 	// 解密敏感数据
 	aiModel.APIKey = d.decryptSensitiveData(aiModel.APIKey)
@@ -1050,14 +1095,16 @@ func (d *Database) GetTraderConfig(userID, traderID string) (*TraderRecord, *AIM
 // GetSystemConfig 获取系统配置
 func (d *Database) GetSystemConfig(key string) (string, error) {
 	var value string
-	err := d.db.QueryRow(`SELECT value FROM system_config WHERE key = ?`, key).Scan(&value)
+	err := d.db.QueryRow(`SELECT config_value FROM system_config WHERE config_key = ?`, key).Scan(&value)
 	return value, err
 }
 
 // SetSystemConfig 设置系统配置
 func (d *Database) SetSystemConfig(key, value string) error {
 	_, err := d.db.Exec(`
-		INSERT OR REPLACE INTO system_config (key, value) VALUES (?, ?)
+		INSERT INTO system_config (config_key, config_value) VALUES (?, ?)
+		ON DUPLICATE KEY UPDATE
+        config_value = VALUES(config_value)
 	`, key, value)
 	return err
 }
@@ -1065,8 +1112,12 @@ func (d *Database) SetSystemConfig(key, value string) error {
 // CreateUserSignalSource 创建用户信号源配置
 func (d *Database) CreateUserSignalSource(userID, coinPoolURL, oiTopURL string) error {
 	_, err := d.db.Exec(`
-		INSERT OR REPLACE INTO user_signal_sources (user_id, coin_pool_url, oi_top_url, updated_at)
+		INSERT INTO user_signal_sources (user_id, coin_pool_url, oi_top_url, updated_at)
 		VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+		ON DUPLICATE KEY UPDATE
+		coin_pool_url = VALUES(coin_pool_url),
+		oi_top_url = VALUES(oi_top_url),
+		updated_at = CURRENT_TIMESTAMP;
 	`, userID, coinPoolURL, oiTopURL)
 	return err
 }
@@ -1155,7 +1206,7 @@ func (d *Database) LoadBetaCodesFromFile(filePath string) error {
 	}
 	defer tx.Rollback()
 
-	stmt, err := tx.Prepare(`INSERT OR IGNORE INTO beta_codes (code) VALUES (?)`)
+	stmt, err := tx.Prepare(`INSERT IGNORE INTO beta_codes (code) VALUES (?)`)
 	if err != nil {
 		return fmt.Errorf("准备语句失败: %w", err)
 	}
@@ -1198,7 +1249,7 @@ func (d *Database) ValidateBetaCode(code string) (bool, error) {
 // UseBetaCode 使用内测码（标记为已使用）
 func (d *Database) UseBetaCode(code, userEmail string) error {
 	result, err := d.db.Exec(`
-		UPDATE beta_codes SET used = 1, used_by = ?, used_at = CURRENT_TIMESTAMP 
+		UPDATE beta_codes SET used = 1, used_by = ?, used_at = CURRENT_TIMESTAMP
 		WHERE code = ? AND used = 0
 	`, userEmail, code)
 	if err != nil {

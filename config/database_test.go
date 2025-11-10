@@ -571,7 +571,7 @@ func setupTestDB(t *testing.T) (*Database, func()) {
 	// 设置加密服务（用于测试加密功能）
 	// 创建临时 RSA 密钥
 	rsaKeyPath := t.TempDir() + "/test_rsa_key"
-	cryptoService, err := crypto.NewCryptoService(rsaKeyPath)
+	cryptoService, err := crypto.NewCryptoService(rsaKeyPath, "")
 	if err != nil {
 		// 如果创建失败，继续测试但不使用加密
 		t.Logf("警告：无法创建加密服务，将在无加密模式下测试: %v", err)
@@ -640,7 +640,7 @@ func TestDataPersistenceAcrossReopen(t *testing.T) {
 
 	// 设置加密服务
 	rsaKeyPath := "test_rsa_key.pem"
-	cryptoService, err := crypto.NewCryptoService(rsaKeyPath)
+	cryptoService, err := crypto.NewCryptoService(rsaKeyPath, "")
 	if err != nil {
 		t.Fatalf("初始化加密服务失败: %v", err)
 	}

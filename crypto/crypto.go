@@ -48,7 +48,7 @@ type CryptoService struct {
 	dataKey    []byte
 }
 
-func NewCryptoService(privateKeyPath string) (*CryptoService, error) {
+func NewCryptoService(privateKeyPath string, keyStr string) (*CryptoService, error) {
 	// 读取私钥文件
 	privateKeyPEM, err := ioutil.ReadFile(privateKeyPath)
 	if err != nil {
@@ -70,7 +70,14 @@ func NewCryptoService(privateKeyPath string) (*CryptoService, error) {
 
 	dataKey, err := loadDataKeyFromEnv()
 	if err != nil {
-		return nil, fmt.Errorf("failed to load data encryption key: %w", err)
+		if keyStr != "" {
+			dataKey, err = convertStrToKeyByte(keyStr)
+			if err != nil {
+				return nil, fmt.Errorf("failed to load data encryption key: %w", err)
+			}
+		} else {
+			return nil, fmt.Errorf("failed to load data encryption key: %w", err)
+		}
 	}
 
 	return &CryptoService{
@@ -156,6 +163,10 @@ func loadDataKeyFromEnv() ([]byte, error) {
 		return nil, fmt.Errorf("%s not set", dataKeyEnvName)
 	}
 
+	return convertStrToKeyByte((keyStr))
+}
+
+func convertStrToKeyByte(keyStr string) ([]byte, error) {
 	if key, ok := decodePossibleKey(keyStr); ok {
 		return key, nil
 	}
